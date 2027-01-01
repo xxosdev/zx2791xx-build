@@ -8,9 +8,14 @@ ROOT="${WRT_DIR:?}"
 CFG="$ROOT/package/base-files/files/bin/config_generate"
 [ -f "$CFG" ] || { echo "::warning::config_generate not found: $CFG"; exit 0; }
 
-sed -i "s/option timezone .*/option timezone 'CST-8'/" "$CFG"
-sed -i "s/option zonename .*/option zonename 'Asia\/Shanghai'/" "$CFG"
-sed -i "s|set system@system\[-1\].timezone='GMT0'|set system.@system[-1].timezone='CST-8'|" "$CFG"
+# Cover both uci batch forms used by different base-files revisions.
+sed -i \
+  -e "s/option timezone .*/option timezone 'CST-8'/" \
+  -e "s/option zonename .*/option zonename 'Asia\/Shanghai'/" \
+  -e "s/set system\.@system\[-1\]\.timezone='GMT0'/set system.@system[-1].timezone='CST-8'/" \
+  -e "s/set system\.@system\[-1\]\.zonename='UTC'/set system.@system[-1].zonename='Asia\/Shanghai'/" \
+  -e "s/set system@system\[-1\]\.timezone='GMT0'/set system.@system[-1].timezone='CST-8'/" \
+  "$CFG"
 
 if grep -q "CST-8" "$CFG"; then
   echo "config_generate default timezone -> CST-8 / Asia/Shanghai"
