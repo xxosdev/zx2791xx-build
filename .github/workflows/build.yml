@@ -260,7 +260,7 @@ jobs:
     timeout-minutes: 350
     strategy:
       fail-fast: false
-      max-parallel: ${{ inputs.max_parallel }}
+      max-parallel: ${{ fromJSON(format('{0}', inputs.max_parallel)) }}
       matrix:
         device: ${{ fromJson(needs.resolve.outputs.devices) }}
     concurrency:
@@ -437,7 +437,7 @@ jobs:
         run: bash scripts/prepare-rust.sh "$WRT_DIR"
 
       - name: SSH debug
-        if: inputs.ssh && github.actor == github.repository_owner
+        if: (inputs.ssh == true || inputs.ssh == 'true') && github.actor == github.repository_owner
         uses: mxschmitt/action-tmate@v3
 
       - name: Validate configuration
@@ -727,7 +727,7 @@ jobs:
           if-no-files-found: error
 
       - name: Publish bundle release
-        if: inputs.upload_release
+        if: inputs.upload_release == true || inputs.upload_release == 'true'
         uses: softprops/action-gh-release@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -740,7 +740,7 @@ jobs:
           files: ${{ steps.bundle.outputs.zip }}
 
       - name: Delete old bundle releases
-        if: inputs.upload_release
+        if: inputs.upload_release == true || inputs.upload_release == 'true'
         uses: dev-drprasad/delete-older-releases@v0.3.4
         continue-on-error: true
         env:
