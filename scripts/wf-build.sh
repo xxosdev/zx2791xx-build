@@ -13,6 +13,12 @@ LOGDIR="$GITHUB_WORKSPACE/build-logs"
 mkdir -p "$OUT" "$LOGDIR"
 cd "$ROOT"
 
+META="$GITHUB_WORKSPACE/devices/${DEVICE_ID:-}.conf"
+if [ -f "$META" ]; then
+  # shellcheck disable=SC1090
+  source "$META"
+fi
+
 JOBS=$(awk -v p="$(nproc)" '/^MemAvailable:/{m=int($2/2097152)+1} END{print (m<p?m:p)}' /proc/meminfo)
 [ "${JOBS:-0}" -ge 1 ] 2>/dev/null || JOBS=1
 

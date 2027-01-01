@@ -2,6 +2,11 @@
 # Write failure diagnostics (annotations + step summary) for a failed build.
 set -uo pipefail
 
+if [ -n "${GITHUB_WORKSPACE:-}" ] && [ -f "$GITHUB_WORKSPACE/devices/${DEVICE_ID:-}.conf" ]; then
+  # shellcheck disable=SC1090
+  source "$GITHUB_WORKSPACE/devices/${DEVICE_ID:-}.conf"
+fi
+
 LOG="${GITHUB_WORKSPACE:-$PWD}/build-logs/build.log"
 if [ ! -f "$LOG" ]; then
   echo "::error::build failed before compilation; see the failed step output above"

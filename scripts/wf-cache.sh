@@ -26,12 +26,14 @@ ROOT="${1:-${WRT_DIR:-/workdir/openwrt}}"
 # ---------------------------------------------------------------------------
 # helpers
 # ---------------------------------------------------------------------------
-# Print an output line to stdout and GITHUB_OUTPUT (also set via GITHUB_ENV).
+# Print an output line to stdout and GITHUB_OUTPUT.
+# NOTE: never export these to GITHUB_ENV. Generic names like PREFIX/KEY leak
+# into make as environment variables and break package Makefiles that use
+# `PREFIX ?= /usr` (e.g. libsepol installs into ipkg-install<PREFIX>).
 cache_out() {
   local k="$1" v="$2"
   printf '%s=%s\n' "$k" "$v"
   [ -n "${GITHUB_OUTPUT:-}" ] && printf '%s=%s\n' "$k" "$v" >> "$GITHUB_OUTPUT"
-  [ -n "${GITHUB_ENV:-}" ] && printf '%s=%s\n' "$k" "$v" >> "$GITHUB_ENV"
   return 0
 }
 
@@ -83,9 +85,6 @@ cmd_key() {
   cache_out DL_KEY "$dl_key"
   cache_out DL_PREFIX "$dl_prefix"
   cache_out WEEK "$week"
-  # Never use CCACHE_* names here: ccache reads CCACHE_PREFIX as a compiler prefix.
-  cache_out ZWRT_CCACHE_PREFIX "$cc_prefix"
-  cache_out ZWRT_CCACHE_KEY "$cc_key"
 
   echo "========================================"
   echo "source      : ${SOURCE_REPO:-?}@${SOURCE_REF:-?}"

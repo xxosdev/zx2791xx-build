@@ -6,6 +6,12 @@ source "$(dirname "$0")/lib.sh"
 PHASE="${1:?usage: wf-hooks.sh <pre-feeds|post-feeds|post-config|post-build>}"
 ROOT="${WRT_DIR:?}"
 
+META="$GITHUB_WORKSPACE/devices/${DEVICE_ID:-}.conf"
+if [ -f "$META" ]; then
+  # shellcheck disable=SC1090
+  source "$META"
+fi
+
 run_dir() {
   local dir="$1" hook
   [ -d "$dir" ] || return 0

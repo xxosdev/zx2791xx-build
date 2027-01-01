@@ -302,20 +302,9 @@ jobs:
           for v in DEVICE_ID DEVICE_LABEL PROFILE TARGET CHIP WIFI_GROUP WIFI_STACK GROUPS; do
             [ -n "${!v:-}" ] || { echo "::error::devices/${DEVICE_ID}.conf missing $v"; exit 1; }
           done
-          {
-            echo "DEVICE_LABEL=$DEVICE_LABEL"
-            echo "PROFILE=$PROFILE"
-            echo "TARGET=$TARGET"
-            echo "CHIP=$CHIP"
-            echo "WIFI_GROUP=$WIFI_GROUP"
-            echo "WIFI_STACK=$WIFI_STACK"
-            echo "COMMON_CONFIG=${COMMON_CONFIG:-}"
-            echo "KEY_PACKAGES=${KEY_PACKAGES:-}"
-            echo "FORBIDDEN_PACKAGES=${FORBIDDEN_PACKAGES:-}"
-          } >> "$GITHUB_ENV"
-          # Build stamp date is fixed once at job start (Asia/Shanghai); verification
-          # checks this exact string instead of comparing with the current date, so
-          # a build crossing midnight never fails on a date mismatch.
+          # Only export build-stamp variables. Generic names such as PREFIX/KEY/
+          # TARGET/PROFILE must NOT go to GITHUB_ENV: they leak into make as env
+          # vars and break package Makefiles that use `PREFIX ?= /usr`.
           STAMP_DATE=$(TZ=Asia/Shanghai date +%y.%m.%d)
           echo "STAMP_DATE=$STAMP_DATE" >> "$GITHUB_ENV"
           echo "BUILD_STAMP=Build R${STAMP_DATE} By ${FW_AUTHOR:-Xx}" >> "$GITHUB_ENV"
@@ -334,6 +323,7 @@ jobs:
         id: subtarget
         run: |
           set -euo pipefail
+          source "devices/${DEVICE_ID}.conf"
           ST="$(bash scripts/resolve-subtarget.sh "$WRT_DIR" "${CHIP:-auto}")"
           echo "$ST" >> "$GITHUB_ENV"
           ST="${ST#SUBTARGET=}"
