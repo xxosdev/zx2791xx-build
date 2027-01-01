@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # stamp-firmware.sh —— 给 sysupgrade 主固件加构建时间戳，并同步 profiles.json / sha256sums
 #   只改 *-squashfs-sysupgrade*.bin / *.itb，initramfs.itb 等其余文件保持原名；
-#   时间戳 2026-12-26_101530(Shanghai) 无冒号（upload-artifact 拒绝 " : " 等字符）。
+#   时间戳 2026-12-26_101530（北京时间，无冒号/括号：GitHub Release 会把括号替换成 "."，
+#   导致资产名与 profiles.json / sha256sums 里的文件名不一致）。
 #   用法: bash scripts/stamp-firmware.sh <firmware_dir>；FW_TS 写 GITHUB_ENV
 
 set -uo pipefail
@@ -10,11 +11,11 @@ FW="${1:-}"
 [ -n "$FW" ] && [ -d "$FW" ] || { echo "::error::用法: $0 <firmware_dir>"; exit 1; }
 cd "$FW" || exit 1
 
-# 2026-12-26 10:15:30 → 2026-12-26_101530(Shanghai)
+# 2026-12-26 10:15:30 (Asia/Shanghai) -> 2026-12-26_101530
 NOW=$(date '+%Y-%m-%d %H:%M:%S')
 DATE_PART=${NOW%% *}
 TIME_PART=${NOW#* }
-TS="${DATE_PART}_${TIME_PART//:/}(Shanghai)"
+TS="${DATE_PART}_${TIME_PART//:/}"
 echo "本次文件名时间戳: ${TS}"
 [ -n "${GITHUB_ENV:-}" ] && echo "FW_TS=${TS}" >> "$GITHUB_ENV"
 
