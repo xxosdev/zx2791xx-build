@@ -596,9 +596,10 @@ jobs:
 
       - name: Save ccache (rolling)
         if: >-
-          success()
+          !cancelled()
           && env.USE_CCACHE == 'true'
           && (steps.build.outcome == 'success'
+              || steps.build.outcome == 'failure'
               || (env.BUILD_MODE == 'toolchain' && steps.toolchain.outcome == 'success'))
         uses: actions/cache/save@v5
         continue-on-error: true

@@ -60,7 +60,7 @@ sudo apt-get install -y --no-install-recommends $APT_OPTS \
 
 # Host acceleration helpers (Go / Rust / BPF): soft-fail, scripts fall back to source builds.
 sudo apt-get install -y --no-install-recommends $APT_OPTS \
-  golang-go rustup libclang-dev libbpf-dev 2>/dev/null \
+  rustup libclang-dev libbpf-dev 2>/dev/null \
   || warn "host toolchain helpers not fully installed; prepare-build-host/prepare-rust will fall back"
 
 # Host toolchain acceleration needs a working rustup toolchain + aarch64 std.

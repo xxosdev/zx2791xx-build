@@ -33,41 +33,53 @@ set_cfg() { # $1=KEY  $2=值（空表示 is not set）
 
 # 1. Go —— external bootstrap（默认 go1.4 起五段自举 40~70 分钟；feed 支持该符号就直接用 runner 的 Go）
 GO_DONE=0
-# runner 的 Go 在 /opt/hostedtoolcache/go/<ver>/x64/bin 里，默认不进 PATH
-GO_BIN=$(command -v go 2>/dev/null || true)
-if [ -z "$GO_BIN" ]; then
-  for c in /opt/hostedtoolcache/go/*/x64/bin/go /opt/hostedtoolcache/go/*/arm64/bin/go \
-           /usr/local/go/bin/go /opt/go/bin/go "$HOME/go/bin/go"; do
-    [ -x "$c" ] && { GO_BIN="$c"; break; }
-  done
-fi
+# Prefer the newest preinstalled Go in the runner toolcache (the apt golang-go
+# package is too old for Go 1.24+ bootstraps: Ubuntu 24.04 ships 1.22.2).
+GO_BIN=""
+while IFS= read -r c; do
+  [ -x "$c" ] || continue
+  GO_BIN="$c"
+  break
+done <<< "$(ls -d /opt/hostedtoolcache/go/*/x64/bin/go /opt/hostedtoolcache/go/*/arm64/bin/go 2>/dev/null | sort -Vr)"
+for c in /usr/local/go/bin/go /opt/go/bin/go "$HOME/go/bin/go" "$(command -v go 2>/dev/null || true)"; do
+  [ -n "$GO_BIN" ] && break
+  [ -n "$c" ] && [ -x "$c" ] && GO_BIN="$c"
+done
 GO_ROOT=$([ -n "$GO_BIN" ] && "$GO_BIN" env GOROOT 2>/dev/null || true)
+GO_VER=$([ -n "$GO_BIN" ] && "$GO_BIN" version 2>/dev/null | sed -nE 's/.*go([0-9]+)\.([0-9]+).*/\1.\2/p' | head -1 || true)
 
 if [ -z "$GO_ROOT" ] || [ ! -x "$GO_ROOT/bin/go" ]; then
-  warn "Go: runner 没有可用的 go（PATH 与 toolcache 都没有），跳过 external bootstrap"
+  warn "Go: runner has no usable go (PATH and toolcache empty); skipping external bootstrap"
 else
-  # 能力检测：各版本 feed 的 Config.in 位置不同，不写死路径，全树搜含该符号的 Config.in
-  GO_CFG=$(grep -rl 'GOLANG_BUILD_BOOTSTRAP' --include='Config.in' . 2>/dev/null | head -1)
-
-  if [ -z "$GO_CFG" ]; then
-    # 再退一步：Makefile 里定义也算（有些 feed 不用 Kconfig）
-    GO_CFG=$(grep -rl 'GOLANG_EXTERNAL_BOOTSTRAP_ROOT' \
-             --include='*.mk' --include='Makefile' . 2>/dev/null | head -1)
-  fi
-
-  if [ -z "$GO_CFG" ]; then
-    warn "Go: 全树搜不到 GOLANG_BUILD_BOOTSTRAP 符号，跳过（将走源码自举）"
-    echo "  提示: 可手动确认 ls feeds/packages/lang/golang/"
-  elif ! grep -q 'GOLANG_EXTERNAL_BOOTSTRAP_ROOT' "$GO_CFG"; then
-    warn "Go: $GO_CFG 有 BUILD_BOOTSTRAP 但没有 EXTERNAL_BOOTSTRAP_ROOT，仍会走五段自举"
+  # golang-bootstrap 1.24+ cannot be built by Go < 1.24 (Ubuntu apt ships 1.22).
+  GO_MAJOR=${GO_VER%%.*}
+  GO_MINOR=${GO_VER#*.}
+  if [ -z "$GO_VER" ] || [ "${GO_MAJOR:-0}" -lt 1 ] || { [ "${GO_MAJOR:-0}" -eq 1 ] && [ "${GO_MINOR:-0}" -lt 24 ]; }; then
+    warn "Go: $GO_BIN is go${GO_VER:-unknown} (< 1.24), too old for golang-bootstrap 1.24; falling back to source bootstrap"
   else
-    log "Go     : 符号定义于 $GO_CFG"
-    set_cfg CONFIG_GOLANG_BUILD_BOOTSTRAP ""
-    set_cfg CONFIG_GOLANG_EXTERNAL_BOOTSTRAP_ROOT "\"$GO_ROOT\""
-    GO_DONE=1
-    log "Go     : ✅ external bootstrap → $GO_ROOT"
-    log "         $("$GO_ROOT/bin/go" version 2>&1 | head -1)"
-    log "         省掉 go1.4→…→1.24 五段自举（约 40~70 分钟）"
+    # 能力检测：各版本 feed 的 Config.in 位置不同，不写死路径，全树搜含该符号的 Config.in
+    GO_CFG=$(grep -rl 'GOLANG_BUILD_BOOTSTRAP' --include='Config.in' . 2>/dev/null | head -1)
+
+    if [ -z "$GO_CFG" ]; then
+      # 再退一步：Makefile 里定义也算（有些 feed 不用 Kconfig）
+      GO_CFG=$(grep -rl 'GOLANG_EXTERNAL_BOOTSTRAP_ROOT' \
+               --include='*.mk' --include='Makefile' . 2>/dev/null | head -1)
+    fi
+
+    if [ -z "$GO_CFG" ]; then
+      warn "Go: 全树搜不到 GOLANG_BUILD_BOOTSTRAP 符号，跳过（将走源码自举）"
+      echo "  提示: 可手动确认 ls feeds/packages/lang/golang/"
+    elif ! grep -q 'GOLANG_EXTERNAL_BOOTSTRAP_ROOT' "$GO_CFG"; then
+      warn "Go: $GO_CFG 有 BUILD_BOOTSTRAP 但没有 EXTERNAL_BOOTSTRAP_ROOT，仍会走五段自举"
+    else
+      log "Go     : 符号定义于 $GO_CFG"
+      set_cfg CONFIG_GOLANG_BUILD_BOOTSTRAP ""
+      set_cfg CONFIG_GOLANG_EXTERNAL_BOOTSTRAP_ROOT "\"$GO_ROOT\""
+      GO_DONE=1
+      log "Go     : ✅ external bootstrap → $GO_ROOT (go$GO_VER)"
+      log "         $("$GO_ROOT/bin/go" version 2>&1 | head -1)"
+      log "         省掉 go1.4→…→1.24 五段自举（约 40~70 分钟）"
+    fi
   fi
 fi
 [ "$GO_DONE" = "0" ] && log "Go     : 未启用（将走源码自举）"

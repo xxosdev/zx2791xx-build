@@ -117,8 +117,10 @@ build_firmware() {
   if try_build "j${JOBS}" -j"${JOBS}"; then
     ok=1
   else
-    FAILED_SUBS=$(grep -oE 'ERROR: [^ ]+ failed to build' "$LOG" \
-      | sed 's/^ERROR: //; s/ failed to build$//' | awk '!seen[$0]++' || true)
+    # Handles both "ERROR: package/foo failed to build." and
+    # "ERROR: package/foo [host] failed to build."
+    FAILED_SUBS=$(grep -oE 'ERROR: [^ ]+( \[[^]]+\])? failed to build' "$LOG" \
+      | sed -E 's/^ERROR: //; s/ \[[^]]+\]//; s/ failed to build$//' | awk '!seen[$0]++' || true)
     if [ -n "$FAILED_SUBS" ]; then
       echo "failed subdirectories (in order):"
       printf '  %s\n' "$FAILED_SUBS"
@@ -129,11 +131,28 @@ build_firmware() {
       package/*)    VERBOSE_TARGET="$FAILED_SUB/compile" ;;
       *)            VERBOSE_TARGET="" ;;
     esac
-    if [ -n "$VERBOSE_TARGET" ]; then
+    if [ "$VERBOSE_TARGET" = "target/linux/install" ]; then
       echo "::group::rerun $VERBOSE_TARGET (V=s)"
       make -j1 V=s "$VERBOSE_TARGET" >> "$LOG" 2>&1 || true
       tail -60 "$LOG" || true
       echo "::endgroup::"
+    elif [ -n "$VERBOSE_TARGET" ]; then
+      # A failed package may leave partial stamps behind; clean it and rebuild
+      # verbosely so the real error is visible. If the clean rebuild succeeds,
+      # retry the full build instead of giving up.
+      echo "::group::clean + verbose rebuild of $FAILED_SUB"
+      make -j1 V=s "$FAILED_SUB/clean" >> "$LOG" 2>&1 || true
+      if make -j1 V=s "$VERBOSE_TARGET" >> "$LOG" 2>&1; then
+        echo "clean rebuild of $FAILED_SUB succeeded"
+        echo "::endgroup::"
+        log "retrying full build after clean rebuild of $FAILED_SUB"
+        if try_build "retry-j${JOBS}" -j"${JOBS}"; then
+          ok=1
+        fi
+      else
+        tail -60 "$LOG" || true
+        echo "::endgroup::"
+      fi
     else
       warn "no failed subdir parsed ('$FAILED_SUB'); retrying -j1 / V=s"
       if try_build "j1" -j1; then
