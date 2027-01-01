@@ -1,0 +1,74 @@
+# optional_packages 输入合法符号白名单
+# 非 CONFIG_ 开头自动补 CONFIG_PACKAGE_ 前缀；拼错会被 Generate .config 直接拒绝
+luci-app-prism           # 轻量透明代理 + NPU TUN 直通
+luci-app-flowproxy       # FlowProxy 分流管理
+luci-app-lumen           # Lumen：DDNS / 证书 / 端口转发 / 系统
+luci-app-zte-iptv        # IPTV 组播 / 转单播
+luci-app-zte-audit       # ZTE 流量审计
+luci-app-zte-sqm         # NPU Smart SQM 前端
+luci-app-zte-pon         # PON 光模块状态页（PON 机型默认已带）
+luci-app-zte-fwslot      # 双固件槽切换（SR1010 系默认已带）
+luci-app-zte-fttr        # FTTR 下行控制面（FTTR 机型默认已带，勿全局强制）
+luci-app-zte-oc          # ZTE OC 控制页
+luci-app-zmesh           # ZMesh 控制端 LuCI（diy-part1.sh 取自 xxxpush/xxmesh）
+luci-app-natmode         # NAT 类型三选一（diy-part1.sh 取自 qwe-qaq/luci-app）
+kmod-nft-fullcone        # 全锥形 NAT 内核模块（luci-app-natmode 依赖）
+zmesh-agent              # ZMesh 受控端微代理（diy-part1.sh 取自 xxxpush/xxmesh-agent）
+luci-app-fwupdate        # GitHub Releases 在线升级
+luci-app-lxc             # LXC 容器管理
+luci-theme-aerowrt       # Aerowrt 主题
+luci-theme-argon         # Argon 主题（theme=argon 时自动开启）
+dae                      # dae 透明代理（需 BTF / clang，见下方构建选项）
+mcfast                   # eBPF 组播入口快转
+kmod-mt7915e             # 手动给 SK-D849N CU 这类可选无线机型补 mt76
+kmod-mt7916-firmware
+kmod-ath12k
+ath12k-firmware-qcn9274
+kmod-mt7996e
+kmod-mt7990-firmware
+CONFIG_KERNEL_DEBUG_INFO_BTF
+CONFIG_KERNEL_BPF
+CONFIG_KERNEL_BPF_SYSCALL
+CONFIG_KERNEL_BPF_EVENTS
+CONFIG_DEVEL
+CONFIG_TARGET_ROOTFS_INITRAMFS
+
+# --- U 盘 / USB 存储工具组（与 optional-packages.config 的 =y 对齐；短名即可，勿加 CONFIG_PACKAGE_ 前缀）---
+kmod-usb-storage         # USB 大容量存储驱动（依赖 kmod-scsi-core）
+kmod-usb-storage-uas     # USB 3.x UAS 硬盘盒
+kmod-usb-storage-extras  # 罕见 USB 桥接芯片（按需）
+kmod-fs-autofs4          # blockd 自动挂载依赖
+kmod-fs-ext4
+kmod-fs-exfat
+kmod-fs-vfat             # 自带 AddDepends/nls(cp437 iso8859-1 utf8)
+kmod-fs-ntfs3
+block-mount
+blockd
+blkid
+lsblk
+fdisk
+cfdisk
+sfdisk
+partx-utils
+wipefs
+e2fsprogs
+tune2fs
+resize2fs
+badblocks
+exfat-mkfs
+exfat-fsck
+dosfstools
+usbutils                 # lsusb
+ntfs-3g                  # FUSE 版 NTFS 驱动（已有 ntfs3，按需）
+ntfs-3g-utils            # ntfsfix 等，修 NTFS U 盘（按需）
+
+# --- Plugins injected by plugins/plugins.conf (rtl9617c plugin set) ---
+luci-app-passwall2
+easytier-noweb
+luci-app-easytier
+ddns-go
+luci-app-ddns-go
+luci-theme-xxstyle
+luci-app-xxstyle
+xxstyle-data
+xxstyle-stun

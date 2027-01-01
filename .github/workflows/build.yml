@@ -1,0 +1,774 @@
+name: Build ZX2791xx Firmware
+
+# Single firmware entry point.
+#   - Devices come from devices/*.conf; nothing is hard-coded here.
+#   - One matrix job per device, sharing the toolchain cache.
+#   - mode=validate checks config only; mode=toolchain warms the cache.
+#   - warm-cache.yml calls this workflow through workflow_call.
+
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: 'Source repository'
+        required: true
+        type: choice
+        default: fork
+        options: [fork, upstream, custom]
+      source_repo:
+        description: 'Custom source owner/repo (source=custom)'
+        required: false
+        type: string
+        default: ''
+      source_ref:
+        description: 'Source branch / tag / SHA'
+        required: true
+        type: string
+        default: 'master'
+      device:
+        description: 'Device: all / group / id / comma list'
+        required: true
+        type: string
+        default: 'zte_g7615av5'
+      mode:
+        description: 'firmware / validate / toolchain'
+        required: true
+        type: choice
+        default: firmware
+        options: [firmware, validate, toolchain]
+      theme:
+        description: 'LuCI theme'
+        required: true
+        type: choice
+        default: argon
+        options: [argon, design, aerowrt, bootstrap, none]
+      auto_extra_config:
+        description: 'Auto-apply group diffconfig (configs/groups/*.config)'
+        required: true
+        type: choice
+        default: auto
+        options: [auto, off]
+      extra_config:
+        description: 'Custom diffconfig path (overrides auto group config)'
+        required: false
+        type: string
+        default: ''
+      package_config:
+        description: 'Optional package diffconfig (none = skip)'
+        required: false
+        type: string
+        default: 'configs/optional-packages.config'
+      optional_packages:
+        description: 'Optional package switches (pkg / -pkg; whitelist in configs/optional-packages.txt)'
+        required: false
+        type: string
+        default: ''
+      plugins_mode:
+        description: 'Plugin manifest'
+        required: true
+        type: choice
+        default: manifest
+        options: [manifest, none]
+      extra_packages:
+        description: 'Extra packages (space separated; -pkg disables)'
+        required: false
+        type: string
+        default: ''
+      feeds_conf:
+        description: 'Override feeds.conf.default (path relative to repo; empty = source default)'
+        required: false
+        type: string
+        default: ''
+      prebuilt_host:
+        description: 'Use runner Go/Rust/LLVM for host tools'
+        required: false
+        type: boolean
+        default: true
+      fw_author:
+        description: 'Author shown in build stamp: Build Ryy.mm.dd By <author>'
+        required: false
+        type: string
+        default: 'Xx'
+      fw_ts_name:
+        description: 'Append build timestamp to sysupgrade filenames'
+        required: false
+        type: boolean
+        default: true
+      use_ccache:
+        description: 'Enable ccache'
+        required: false
+        type: boolean
+        default: true
+      ignore_cache:
+        description: 'Ignore caches and rebuild'
+        required: false
+        type: boolean
+        default: false
+      release_backup:
+        description: 'Back up toolchain cache to Release'
+        required: false
+        type: boolean
+        default: true
+      upload_release:
+        description: 'Publish firmware to Release'
+        required: false
+        type: boolean
+        default: true
+      max_parallel:
+        description: 'Matrix max parallel jobs'
+        required: false
+        type: number
+        default: 3
+      ssh:
+        description: 'Open SSH debug session (owner only)'
+        required: false
+        type: boolean
+        default: false
+
+  workflow_call:
+    inputs:
+      source:
+        type: string
+        required: false
+        default: fork
+      source_repo:
+        type: string
+        required: false
+        default: ''
+      source_ref:
+        type: string
+        required: false
+        default: master
+      device:
+        type: string
+        required: false
+        default: 'zte_g7615av5'
+      mode:
+        type: string
+        required: false
+        default: firmware
+      theme:
+        type: string
+        required: false
+        default: argon
+      auto_extra_config:
+        type: string
+        required: false
+        default: auto
+      extra_config:
+        type: string
+        required: false
+        default: ''
+      package_config:
+        type: string
+        required: false
+        default: 'configs/optional-packages.config'
+      optional_packages:
+        type: string
+        required: false
+        default: ''
+      plugins_mode:
+        type: string
+        required: false
+        default: manifest
+      extra_packages:
+        type: string
+        required: false
+        default: ''
+      feeds_conf:
+        type: string
+        required: false
+        default: ''
+      prebuilt_host:
+        type: boolean
+        required: false
+        default: true
+      fw_author:
+        type: string
+        required: false
+        default: 'Xx'
+      fw_ts_name:
+        type: boolean
+        required: false
+        default: true
+      use_ccache:
+        type: boolean
+        required: false
+        default: true
+      ignore_cache:
+        type: boolean
+        required: false
+        default: false
+      release_backup:
+        type: boolean
+        required: false
+        default: true
+      upload_release:
+        type: boolean
+        required: false
+        default: true
+      max_parallel:
+        type: number
+        required: false
+        default: 3
+      ssh:
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+  actions: write
+
+env:
+  TZ: Asia/Shanghai
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  FORCE_UNSAFE_CONFIGURE: 1
+  WRT_DIR: /workdir/openwrt
+  CACHE_RELEASE: cache-backup
+  SOURCE_FORK: xxosdev/ZWRT
+  SOURCE_UPSTREAM: fxfall/ZWRT
+
+jobs:
+  resolve:
+    name: Resolve devices
+    runs-on: ubuntu-24.04
+    outputs:
+      devices: ${{ steps.resolve.outputs.devices }}
+      source_repo: ${{ steps.resolve.outputs.source_repo }}
+      source_ref: ${{ steps.resolve.outputs.source_ref }}
+      count: ${{ steps.resolve.outputs.count }}
+    steps:
+      - name: Checkout build assets
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Resolve matrix
+        id: resolve
+        env:
+          INPUT_SOURCE: ${{ inputs.source }}
+          INPUT_SOURCE_REPO: ${{ inputs.source_repo }}
+          INPUT_SOURCE_REF: ${{ inputs.source_ref }}
+          INPUT_DEVICE: ${{ inputs.device }}
+        run: bash scripts/wf-resolve.sh
+
+  build:
+    name: ${{ matrix.device }}
+    needs: resolve
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ inputs.max_parallel }}
+      matrix:
+        device: ${{ fromJson(needs.resolve.outputs.devices) }}
+    concurrency:
+      group: build-${{ matrix.device }}-${{ github.ref }}
+      cancel-in-progress: false
+    env:
+      DEVICE_ID: ${{ matrix.device }}
+      SOURCE_REPO: ${{ needs.resolve.outputs.source_repo }}
+      SOURCE_REF: ${{ needs.resolve.outputs.source_ref }}
+      BUILD_MODE: ${{ inputs.mode }}
+      THEME: ${{ inputs.theme }}
+      AUTO_EXTRA_CONFIG: ${{ inputs.auto_extra_config }}
+      EXTRA_CONFIG: ${{ inputs.extra_config }}
+      PACKAGE_CONFIG: ${{ inputs.package_config }}
+      OPTIONAL_PACKAGES: ${{ inputs.optional_packages }}
+      PLUGINS_MODE: ${{ inputs.plugins_mode }}
+      EXTRA_PACKAGES: ${{ inputs.extra_packages }}
+      FEEDS_CONF: ${{ inputs.feeds_conf }}
+      PREBUILT_HOST: ${{ inputs.prebuilt_host }}
+      FW_AUTHOR: ${{ inputs.fw_author }}
+      FW_TS_NAME: ${{ inputs.fw_ts_name }}
+      USE_CCACHE: ${{ inputs.use_ccache }}
+      CCACHE_MAXSIZE: 2G
+      IGNORE_CACHE: ${{ inputs.ignore_cache }}
+      RELEASE_BACKUP: ${{ inputs.release_backup }}
+      UPLOAD_RELEASE: ${{ inputs.upload_release }}
+      HOST_MODE: ${{ (inputs.prebuilt_host == false || inputs.prebuilt_host == 'false') && 'source' || 'prebuilt' }}
+    steps:
+      - name: Checkout build assets
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Load device metadata
+        id: device
+        run: |
+          set -euo pipefail
+          source "devices/${DEVICE_ID}.conf"
+          for v in DEVICE_ID DEVICE_LABEL PROFILE TARGET CHIP WIFI_GROUP WIFI_STACK GROUPS; do
+            [ -n "${!v:-}" ] || { echo "::error::devices/${DEVICE_ID}.conf missing $v"; exit 1; }
+          done
+          {
+            echo "DEVICE_LABEL=$DEVICE_LABEL"
+            echo "PROFILE=$PROFILE"
+            echo "TARGET=$TARGET"
+            echo "CHIP=$CHIP"
+            echo "WIFI_GROUP=$WIFI_GROUP"
+            echo "WIFI_STACK=$WIFI_STACK"
+            echo "COMMON_CONFIG=${COMMON_CONFIG:-}"
+            echo "KEY_PACKAGES=${KEY_PACKAGES:-}"
+            echo "FORBIDDEN_PACKAGES=${FORBIDDEN_PACKAGES:-}"
+          } >> "$GITHUB_ENV"
+          # Build stamp date is fixed once at job start (Asia/Shanghai); verification
+          # checks this exact string instead of comparing with the current date, so
+          # a build crossing midnight never fails on a date mismatch.
+          STAMP_DATE=$(TZ=Asia/Shanghai date +%y.%m.%d)
+          echo "STAMP_DATE=$STAMP_DATE" >> "$GITHUB_ENV"
+          echo "BUILD_STAMP=Build R${STAMP_DATE} By ${FW_AUTHOR:-Xx}" >> "$GITHUB_ENV"
+          echo "BUILD_TIME=$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S %Z')" >> "$GITHUB_ENV"
+          echo "label=$DEVICE_LABEL" >> "$GITHUB_OUTPUT"
+
+      - name: Free disk and install dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: bash scripts/wf-install-deps.sh
+
+      - name: Clone source
+        run: bash scripts/wf-clone-source.sh
+
+      - name: Resolve subtarget
+        id: subtarget
+        run: |
+          set -euo pipefail
+          ST="$(bash scripts/resolve-subtarget.sh "$WRT_DIR" "${CHIP:-auto}")"
+          echo "$ST" >> "$GITHUB_ENV"
+          ST="${ST#SUBTARGET=}"
+          echo "DEVICE_NAME=zwrt-${ST}-${PROFILE}-${HOST_MODE}" >> "$GITHUB_ENV"
+          echo "subtarget=$ST" >> "$GITHUB_OUTPUT"
+
+      - name: Compute cache keys
+        id: cache
+        run: bash scripts/wf-cache.sh key "$WRT_DIR"
+
+      - name: Restore build cache
+        id: tc-restore
+        if: env.IGNORE_CACHE != 'true'
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            /workdir/openwrt/staging_dir/host
+            /workdir/openwrt/staging_dir/hostpkg
+            /workdir/openwrt/staging_dir/toolchain-*
+          key: ${{ steps.cache.outputs.KEY }}
+          restore-keys: |
+            ${{ steps.cache.outputs.KEY }}-early
+            ${{ steps.cache.outputs.PREFIX }}-
+
+      - name: Restore ccache (rolling)
+        id: cc-restore
+        if: env.USE_CCACHE == 'true' && env.IGNORE_CACHE != 'true'
+        uses: actions/cache/restore@v5
+        continue-on-error: true
+        with:
+          path: /workdir/openwrt/.ccache
+          key: ${{ steps.cache.outputs.CC_KEY }}
+          restore-keys: |
+            ${{ steps.cache.outputs.CC_PREFIX }}-
+
+      - name: Restore cache from Release backup
+        id: release-restore
+        if: >-
+          env.IGNORE_CACHE != 'true'
+          && env.RELEASE_BACKUP == 'true'
+          && steps.tc-restore.outputs.cache-matched-key == ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PREFIX: ${{ steps.cache.outputs.PREFIX }}
+        run: bash scripts/wf-cache.sh restore-backup "$WRT_DIR"
+
+      - name: Prepare restored build cache
+        if: >-
+          env.IGNORE_CACHE != 'true'
+          && (steps.tc-restore.outputs.cache-matched-key != ''
+              || steps.release-restore.outputs.restored == 'true')
+        env:
+          CACHE_EXACT: ${{ (steps.tc-restore.outputs.cache-hit == 'true' || steps.tc-restore.outputs.cache-matched-key == format('{0}-early', steps.cache.outputs.KEY) || (steps.release-restore.outputs.restored == 'true' && steps.release-restore.outputs.restored_key == steps.cache.outputs.KEY)) && 'true' || 'false' }}
+        run: bash scripts/wf-cache.sh prepare "$WRT_DIR"
+
+      - name: Restore dl cache
+        id: dl-restore
+        if: env.IGNORE_CACHE != 'true'
+        uses: actions/cache/restore@v5
+        continue-on-error: true
+        with:
+          path: /workdir/openwrt/dl
+          key: ${{ steps.cache.outputs.DL_KEY }}
+          restore-keys: |
+            ${{ steps.cache.outputs.DL_PREFIX }}
+
+      - name: Run pre-feeds hooks
+        run: bash scripts/wf-hooks.sh pre-feeds
+
+      - name: Apply source patches
+        run: bash scripts/wf-patches.sh "$WRT_DIR"
+
+      - name: Update and install feeds
+        run: bash scripts/wf-feeds.sh "$WRT_DIR"
+
+      - name: Install plugins and local packages
+        run: bash scripts/wf-plugins.sh "$WRT_DIR"
+
+      - name: Relax cargo offline flags
+        continue-on-error: true
+        run: bash scripts/patch-cargo-offline.sh "$WRT_DIR"
+
+      - name: Apply rootfs overlay
+        run: bash scripts/wf-overlay.sh "$WRT_DIR"
+
+      - name: Run post-feeds hooks
+        run: bash scripts/wf-hooks.sh post-feeds
+
+      - name: Configure firmware (assemble)
+        run: bash scripts/wf-config.sh assemble "$WRT_DIR"
+
+      - name: Prepare host toolchain (Go / BPF / Python)
+        if: env.PREBUILT_HOST == 'true'
+        continue-on-error: true
+        run: bash scripts/prepare-build-host.sh "$WRT_DIR"
+
+      - name: Prepare Rust toolchain (prebuilt)
+        if: env.PREBUILT_HOST == 'true'
+        continue-on-error: true
+        run: bash scripts/prepare-rust.sh "$WRT_DIR"
+
+      - name: SSH debug
+        if: inputs.ssh && github.actor == github.repository_owner
+        uses: mxschmitt/action-tmate@v3
+
+      - name: Validate configuration
+        id: validate
+        run: bash scripts/wf-config.sh apply "$WRT_DIR"
+
+      - name: Run post-config hooks
+        run: bash scripts/wf-hooks.sh post-config
+
+      - name: Setup ccache
+        if: env.USE_CCACHE == 'true'
+        run: |
+          set -euo pipefail
+          cd "$WRT_DIR"
+          sed -i '/^CONFIG_CCACHE=/d; /^# CONFIG_CCACHE is not set/d' .config
+          echo 'CONFIG_CCACHE=y' >> .config
+          mkdir -p "$WRT_DIR/.ccache"
+          CCACHE_BIN=""
+          if [ -x staging_dir/host/bin/ccache ]; then
+            CCACHE_BIN="staging_dir/host/bin/ccache"
+          elif command -v ccache >/dev/null 2>&1; then
+            CCACHE_BIN="$(command -v ccache)"
+          else
+            echo "ccache missing; building tools/ccache"
+            if make tools/ccache/install -j"$(nproc)"; then
+              [ -x staging_dir/host/bin/ccache ] && CCACHE_BIN="staging_dir/host/bin/ccache"
+            fi
+          fi
+          if [ -n "$CCACHE_BIN" ] && [ -x "$CCACHE_BIN" ]; then
+            CCACHE_DIR="$WRT_DIR/.ccache" "$CCACHE_BIN" -M "$CCACHE_MAXSIZE" >/dev/null 2>&1 || true
+            echo "ccache enabled: $CCACHE_BIN (max $CCACHE_MAXSIZE)"
+          else
+            echo "::warning::ccache binary unavailable; disabling CONFIG_CCACHE"
+            sed -i 's/^CONFIG_CCACHE=y/# CONFIG_CCACHE is not set/' .config
+          fi
+
+      - name: Build tools and toolchain
+        id: toolchain
+        if: >-
+          env.BUILD_MODE != 'validate'
+          && (env.IGNORE_CACHE == 'true'
+              || (steps.tc-restore.outputs.cache-matched-key == ''
+                  && steps.release-restore.outputs.restored != 'true'))
+        run: bash scripts/wf-build.sh toolchain "$WRT_DIR"
+
+      - name: Save early toolchain cache
+        if: >-
+          !cancelled()
+          && env.BUILD_MODE != 'validate'
+          && steps.toolchain.outcome == 'success'
+          && steps.tc-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        continue-on-error: true
+        with:
+          key: ${{ steps.cache.outputs.KEY }}-early
+          path: |
+            /workdir/openwrt/staging_dir/host
+            /workdir/openwrt/staging_dir/hostpkg
+            /workdir/openwrt/staging_dir/toolchain-*
+
+      - name: Download packages
+        id: download
+        if: env.BUILD_MODE == 'firmware'
+        run: bash scripts/wf-build.sh download "$WRT_DIR"
+
+      - name: Save dl cache
+        if: >-
+          success()
+          && env.BUILD_MODE == 'firmware'
+          && steps.download.outcome == 'success'
+          && steps.dl-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        continue-on-error: true
+        with:
+          path: /workdir/openwrt/dl
+          key: ${{ steps.cache.outputs.DL_KEY }}
+
+      - name: Compile firmware
+        id: build
+        if: env.BUILD_MODE == 'firmware'
+        run: bash scripts/wf-build.sh firmware "$WRT_DIR"
+
+      - name: Verify image
+        if: env.BUILD_MODE == 'firmware' && steps.build.outcome == 'success'
+        run: bash scripts/wf-verify.sh "$WRT_DIR"
+
+      - name: Stamp firmware filenames
+        id: stamp
+        if: >-
+          env.BUILD_MODE == 'firmware'
+          && env.FW_TS_NAME == 'true'
+          && steps.build.outcome == 'success'
+        run: bash scripts/stamp-firmware.sh "$WRT_DIR/bin/targets/zte/$SUBTARGET"
+
+      - name: Run post-build hooks
+        if: env.BUILD_MODE == 'firmware' && steps.build.outcome == 'success'
+        run: bash scripts/wf-hooks.sh post-build
+
+      - name: Collect release info
+        id: info
+        if: env.BUILD_MODE == 'firmware' && steps.build.outcome == 'success'
+        run: bash scripts/wf-release.sh "$WRT_DIR"
+
+      - name: Upload firmware artifact
+        if: env.BUILD_MODE == 'firmware' && steps.build.outcome == 'success'
+        uses: actions/upload-artifact@v5
+        with:
+          name: firmware-${{ env.DEVICE_ID }}-${{ github.run_id }}
+          path: ${{ steps.info.outputs.FIRMWARE_DIR }}
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Upload config artifact
+        if: env.BUILD_MODE == 'validate'
+        uses: actions/upload-artifact@v5
+        with:
+          name: config-${{ env.DEVICE_ID }}-${{ github.run_id }}
+          path: |
+            out/Config-*.txt
+            out/defconfig.log
+            out/targetinfo.txt
+            out/packageinfo.txt
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Report failure
+        if: failure()
+        run: bash scripts/wf-report-failure.sh
+
+      - name: Upload build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v5
+        continue-on-error: true
+        with:
+          name: build-logs-${{ env.DEVICE_NAME }}-${{ github.run_id }}
+          path: |
+            build-logs/
+            out/
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Save full build cache
+        if: >-
+          success()
+          && env.BUILD_MODE != 'validate'
+          && steps.tc-restore.outputs.cache-hit != 'true'
+          && (steps.build.outcome == 'success' || steps.toolchain.outcome == 'success')
+        uses: actions/cache/save@v5
+        continue-on-error: true
+        with:
+          key: ${{ steps.cache.outputs.KEY }}
+          path: |
+            /workdir/openwrt/staging_dir/host
+            /workdir/openwrt/staging_dir/hostpkg
+            /workdir/openwrt/staging_dir/toolchain-*
+
+      - name: Save ccache (rolling)
+        if: >-
+          success()
+          && env.USE_CCACHE == 'true'
+          && (steps.build.outcome == 'success'
+              || (env.BUILD_MODE == 'toolchain' && steps.toolchain.outcome == 'success'))
+        uses: actions/cache/save@v5
+        continue-on-error: true
+        with:
+          key: ${{ steps.cache.outputs.CC_KEY }}
+          path: /workdir/openwrt/.ccache
+
+      - name: Backup cache to Release
+        if: >-
+          env.RELEASE_BACKUP == 'true'
+          && success()
+          && env.BUILD_MODE != 'validate'
+          && steps.tc-restore.outputs.cache-hit != 'true'
+          && (steps.toolchain.outcome == 'success' || steps.build.outcome == 'success')
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          KEY: ${{ steps.cache.outputs.KEY }}
+          PREFIX: ${{ steps.cache.outputs.PREFIX }}
+        run: bash scripts/wf-cache.sh backup "$WRT_DIR"
+
+      - name: Publish release
+        if: >-
+          env.UPLOAD_RELEASE == 'true'
+          && env.BUILD_MODE == 'firmware'
+          && steps.build.outcome == 'success'
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ steps.info.outputs.RELEASE_TAG }}
+          body_path: out/release.txt
+          make_latest: true
+          fail_on_unmatched_files: false
+          files: |
+            ${{ steps.info.outputs.FIRMWARE_DIR }}/*.itb
+            ${{ steps.info.outputs.FIRMWARE_DIR }}/*.bin
+            ${{ steps.info.outputs.FIRMWARE_DIR }}/*.ubi
+            ${{ steps.info.outputs.FIRMWARE_DIR }}/*.fip
+            ${{ steps.info.outputs.FIRMWARE_DIR }}/*.img
+            ${{ steps.info.outputs.FIRMWARE_DIR }}/*.img.gz
+            ${{ steps.info.outputs.FIRMWARE_DIR }}/*.fit
+            ${{ steps.info.outputs.FIRMWARE_DIR }}/*.trx
+            ${{ steps.info.outputs.FIRMWARE_DIR }}/*.tar.gz
+            ${{ steps.info.outputs.FIRMWARE_DIR }}/*.manifest
+            ${{ steps.info.outputs.FIRMWARE_DIR }}/*.json
+            ${{ steps.info.outputs.FIRMWARE_DIR }}/sha256sums
+
+      - name: Delete old releases
+        if: >-
+          env.UPLOAD_RELEASE == 'true'
+          && env.BUILD_MODE == 'firmware'
+          && steps.build.outcome == 'success'
+        uses: dev-drprasad/delete-older-releases@v0.3.4
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          keep_latest: 10
+          delete_tags: true
+          delete_tag_pattern: '^${{ env.DEVICE_ID }}-'
+
+      - name: Cache stats
+        if: always()
+        run: bash scripts/wf-cache.sh stats "$WRT_DIR" || true
+
+  bundle:
+    name: Bundle all firmware
+    needs: [resolve, build]
+    if: >-
+      inputs.mode == 'firmware'
+      && needs.build.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout build assets
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Download firmware artifacts
+        uses: actions/download-artifact@v5
+        with:
+          pattern: firmware-*-${{ github.run_id }}
+          path: bundle
+
+      - name: Create all-in-one zip
+        id: bundle
+        env:
+          RESOLVE_DEVICES: ${{ needs.resolve.outputs.devices }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          {
+            echo "Run: ${GITHUB_RUN_ID}"
+            echo "Source: ${{ needs.resolve.outputs.source_repo }}@${{ needs.resolve.outputs.source_ref }}"
+            echo "Devices: ${RESOLVE_DEVICES}"
+          } > bundle/build-info.txt
+          ZIP="firmware-all-${GITHUB_RUN_ID}.zip"
+          (cd bundle && zip -r "../${ZIP}" .)
+          SOURCE_SLUG=$(printf '%s' "${{ needs.resolve.outputs.source_repo }}" | tr '/ ' '--')
+          TAG="all-${SOURCE_SLUG}-$(TZ=Asia/Shanghai date +%Y%m%d-%H%M%S)"
+          {
+            echo "## ZX2791xx Firmware Bundle"
+            echo
+            echo "| Item | Value |"
+            echo "| --- | --- |"
+            echo "| Source | \`${{ needs.resolve.outputs.source_repo }}@${{ needs.resolve.outputs.source_ref }}\` |"
+            echo "| Devices | \`${{ needs.resolve.outputs.count }}\` |"
+            echo "| Run | \`${GITHUB_RUN_ID}\` |"
+            echo "| Built | $(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S %Z') |"
+            echo
+            echo "> Contains one directory per built device. Flash the matching device image."
+          } > out/bundle-release.txt
+          echo "zip=${ZIP}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "body=out/bundle-release.txt" >> "$GITHUB_OUTPUT"
+          ls -lh "$ZIP"
+
+      - name: Upload bundle artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: firmware-all-${{ github.run_id }}
+          path: ${{ steps.bundle.outputs.zip }}
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Publish bundle release
+        if: inputs.upload_release
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ steps.bundle.outputs.tag }}
+          name: ZX2791xx firmware bundle ${{ steps.bundle.outputs.tag }}
+          body_path: ${{ steps.bundle.outputs.body }}
+          make_latest: false
+          fail_on_unmatched_files: false
+          files: ${{ steps.bundle.outputs.zip }}
+
+      - name: Delete old bundle releases
+        if: inputs.upload_release
+        uses: dev-drprasad/delete-older-releases@v0.3.4
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          keep_latest: 10
+          delete_tags: true
+          delete_tag_pattern: '^all-'
+
+  cache-rollover:
+    name: Roll caches
+    needs: build
+    if: >-
+      !cancelled()
+      && inputs.mode != 'validate'
+      && (needs.build.result == 'success' || needs.build.result == 'failure')
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: cache-rollover-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - name: Checkout build assets
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Prune stale cache generations
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/wf-cache.sh rollover

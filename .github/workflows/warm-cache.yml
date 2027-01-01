@@ -1,0 +1,70 @@
+name: Warm Build Cache
+
+# Toolchain-only warm-up. Calls the main build workflow with mode=toolchain.
+# The cache prefix includes the subtarget, so the default warms both
+# zx279133 and zx279132 with one representative device each.
+
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: 'Source repository'
+        required: true
+        type: choice
+        default: fork
+        options: [fork, upstream, custom]
+      source_repo:
+        description: 'Custom source owner/repo (source=custom)'
+        required: false
+        type: string
+        default: ''
+      source_ref:
+        description: 'Source branch / tag / SHA'
+        required: true
+        type: string
+        default: 'master'
+      device:
+        description: 'Representative devices (comma list; default covers both subtargets)'
+        required: true
+        type: string
+        default: 'zte_g7615av5,zte_g7615'
+      ignore_cache:
+        description: 'Ignore caches and rebuild'
+        required: false
+        type: boolean
+        default: false
+      release_backup:
+        description: 'Back up toolchain cache to Release'
+        required: false
+        type: boolean
+        default: true
+  schedule:
+    - cron: '17 3 * * 1'
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  warm:
+    uses: ./.github/workflows/build.yml
+    with:
+      source: ${{ inputs.source || 'fork' }}
+      source_repo: ${{ inputs.source_repo || '' }}
+      source_ref: ${{ inputs.source_ref || 'master' }}
+      device: ${{ inputs.device || 'zte_g7615av5,zte_g7615' }}
+      mode: toolchain
+      theme: argon
+      auto_extra_config: auto
+      package_config: configs/optional-packages.config
+      plugins_mode: manifest
+      extra_packages: ''
+      prebuilt_host: true
+      fw_author: Xx
+      fw_ts_name: false
+      use_ccache: false
+      ignore_cache: ${{ inputs.ignore_cache || false }}
+      release_backup: ${{ inputs.release_backup != false }}
+      upload_release: false
+      max_parallel: 2
+      ssh: false
