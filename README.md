@@ -54,7 +54,7 @@
 - PassWall2、EasyTier、ddns-go、luci-app-lumen（xxosdev 优化版，替换源码内建同名包）
 - XxStyle 主题四件套
 - ZMesh：`xxxpush/xxmesh` + `xxxpush/xxmesh-agent`（替换源码内建 `package/fxfall/zmesh*`）
-- luci-app-natmode（`qwe-qaq/luci-app` 子目录）
+- luci-app-natmode（`qwe-qaq/luci-app` 子目录，当前已注释关闭）
 
 源码树里已有的同名内建包会在注入前自动删除；本地包放 `packages/`。
 
